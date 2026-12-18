@@ -15,6 +15,7 @@ DEFAULT_API_URL = "https://api.hyperliquid.xyz/info"
 # The exchange allows 1200 per minute per IP; 100 stay in reserve for retries (NFR-2).
 WEIGHT_BUDGET_PER_MIN = 1100
 WEIGHT_PORTFOLIO = 20
+WEIGHT_CLEARINGHOUSE = 2
 WEIGHT_FILLS_BASE = 20
 FILLS_PER_EXTRA_WEIGHT = 20
 HTTP_TOO_MANY_REQUESTS = 429
@@ -57,6 +58,11 @@ class InfoClient:
         self._limiter = limiter or AsyncLimiter(WEIGHT_BUDGET_PER_MIN, 60)
         self._retry = retry
         self._sleep = sleep
+
+    async def clearinghouse_state(self, address: str) -> object:
+        return await self._post(
+            {"type": "clearinghouseState", "user": address}, WEIGHT_CLEARINGHOUSE
+        )
 
     async def portfolio(self, address: str) -> object:
         return await self._post({"type": "portfolio", "user": address}, WEIGHT_PORTFOLIO)
