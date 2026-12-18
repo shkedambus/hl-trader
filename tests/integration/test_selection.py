@@ -94,3 +94,12 @@ def test_tc_n3_1_only_current_candidates_refresh_and_stale_metrics_drop_out(
     tracked = tracked_metric_times(connection)
     assert tracked == {"a": NOW}
     assert not rescore(connection, BASE, NOW + 8 * DAY).tracked
+
+
+def test_fees_survive_storage_without_changing_the_verdict(connection: Connection) -> None:
+    candidates = [candidate("a")]
+    previous = save_scan(connection, candidates, {"a": strong_trader(fees=None)}, BASE, NOW)
+    assert latest_snapshots(connection)[0].metrics.trades.fees is None
+    current = save_scan(connection, candidates, {"a": strong_trader(fees=-0.125)}, BASE, NOW + DAY)
+    assert latest_snapshots(connection)[0].metrics.trades.fees == -0.125
+    assert current == previous

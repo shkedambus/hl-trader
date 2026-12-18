@@ -87,6 +87,7 @@ async def test_only_perpetuals_up_to_the_snapshot_count() -> None:
     assert metrics.trades.coins == ("ETH", "xyz:TSLA")
     assert metrics.trades.fills_count == 92
     assert metrics.trades.round_trips == 46
+    assert metrics.trades.fees == 46.0
 
 
 async def test_tc_5_2_gap_inside_window_halves_confidence_but_earlier_open_does_not() -> None:
@@ -139,6 +140,7 @@ async def test_tc_2_1_reference_account_and_trades() -> None:
     )
     assert metrics.trades == TradeMetrics(
         round_trips=2,
+        fees=2.0,
         win_rate=0.5,
         profit_factor=2,
         expectancy_pct=0.01,
@@ -149,3 +151,12 @@ async def test_tc_2_1_reference_account_and_trades() -> None:
         liquidated_share=0,
         coins=("ETH",),
     )
+
+
+async def test_fees_include_rebates_and_only_fully_seen_round_trips() -> None:
+    exchange = FakeExchange()
+    exchange.fills = exchange.fills[1:5]
+    exchange.fills[1][1]["fee"] = "-0.125"
+    metrics = await collect_metrics(exchange, ADDRESS, window_days=180, now=NOW)
+    assert metrics.trades.round_trips == 1
+    assert metrics.trades.fees == 0.375

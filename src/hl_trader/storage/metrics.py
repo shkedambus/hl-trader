@@ -58,12 +58,12 @@ def save_metrics(
             """
             INSERT INTO trader_metrics (
                 address, computed_at, window_days, tenure_days, account_value, sharpe,
-                max_drawdown, portfolio_points, round_trips, win_rate, profit_factor,
+                max_drawdown, portfolio_points, round_trips, fees, win_rate, profit_factor,
                 expectancy_pct, median_hold_s, fills_count, fills_per_day, fills_truncated,
                 liquidated_share, coins
             ) VALUES (
                 %(address)s, %(at)s, %(window_days)s, %(tenure_days)s, %(account_value)s,
-                %(sharpe)s, %(max_drawdown)s, %(points)s, %(round_trips)s, %(win_rate)s,
+                %(sharpe)s, %(max_drawdown)s, %(points)s, %(round_trips)s, %(fees)s, %(win_rate)s,
                 %(profit_factor)s, %(expectancy_pct)s, %(median_hold_s)s, %(fills_count)s,
                 %(fills_per_day)s, %(fills_truncated)s, %(liquidated_share)s, %(coins)s
             )
@@ -104,6 +104,7 @@ def latest_snapshots(connection: Connection) -> list[Snapshot]:
                     ),
                     trades=TradeMetrics(
                         round_trips=row["round_trips"],
+                        fees=float(row["fees"]) if row["fees"] is not None else None,
                         win_rate=row["win_rate"],
                         profit_factor=row["profit_factor"],
                         expectancy_pct=row["expectancy_pct"],
