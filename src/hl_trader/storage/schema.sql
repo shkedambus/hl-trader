@@ -97,3 +97,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
     delivered_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (event_id, chat_id)
 );
+
+-- An empty account is a valid baseline, distinct from an account never polled.
+CREATE TABLE IF NOT EXISTS position_polls (
+    address     TEXT PRIMARY KEY,
+    observed_at TIMESTAMPTZ NOT NULL
+);
