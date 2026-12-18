@@ -40,6 +40,7 @@ class PortfolioMetrics:
 def build_portfolio_metrics(
     points: tuple[PortfolioPoint, ...], *, now: datetime, window_days: float
 ) -> PortfolioMetrics:
+    points = tuple(point for point in points if point.at <= now)
     if not points:
         return PortfolioMetrics(
             tenure_days=0.0, account_value=0.0, sharpe=None, max_drawdown=None, points=0

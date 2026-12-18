@@ -6,7 +6,7 @@ from typing import Protocol
 from hl_trader.domain.methodology import Methodology
 from hl_trader.domain.metrics import TraderMetrics
 from hl_trader.domain.portfolio import build_portfolio_metrics
-from hl_trader.domain.round_trips import reconstruct_round_trips
+from hl_trader.domain.round_trips import replay_fills
 from hl_trader.domain.trade_metrics import build_trade_metrics
 from hl_trader.domain.verdict import Verdict, judge
 from hl_trader.hl.parsing import to_epoch_ms
@@ -35,12 +35,14 @@ async def collect_metrics(
         start_time_ms=to_epoch_ms(now - timedelta(days=window_days)),
         max_pages=max_fill_pages,
     )
+    fills = [fill for fill in page.fills if fill.at <= now and not fill.is_spot]
+    trips, has_gaps = replay_fills(fills)
     return TraderMetrics(
         portfolio=build_portfolio_metrics(history, now=now, window_days=window_days),
         trades=build_trade_metrics(
-            reconstruct_round_trips(page.fills),
-            fills_count=len(page.fills),
-            fills_truncated=page.truncated,
+            trips,
+            fills_count=len(fills),
+            fills_truncated=page.truncated or has_gaps,
             window_days=window_days,
         ),
     )

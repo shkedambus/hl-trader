@@ -1,8 +1,12 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from hl_trader.domain.methodology import Methodology
+from hl_trader.domain.portfolio import PortfolioMetrics
 from hl_trader.domain.style import Style
-from hl_trader.pipeline import evaluate
+from hl_trader.domain.trade_metrics import TradeMetrics
+from hl_trader.pipeline import collect_metrics, evaluate
 
 NOW = datetime(2026, 10, 1, tzinfo=timezone.utc)
 ADDRESS = "0x" + "33" * 20
@@ -25,7 +29,7 @@ class FakeExchange:
             "accountValueHistory": [[t, v] for t, v in zip(times, values)],
             "pnlHistory": [[t, p] for t, p in zip(times, profits)],
         }
-        self.portfolio_answer = [["allTime", window], ["perpAllTime", window]]
+        self.portfolio_answer: object = [["allTime", window], ["perpAllTime", window]]
         self.fills = self._fills()
 
     def _fills(self) -> list[tuple[int, dict[str, object]]]:
@@ -68,3 +72,80 @@ async def test_evaluates_a_candidate_end_to_end():
     assert verdict.confidence.round_trips == 45
     assert verdict.confidence.portfolio_points == 71
     assert verdict.methodology_version == "1"
+
+
+async def test_only_perpetuals_up_to_the_snapshot_count() -> None:
+    exchange = FakeExchange()
+    for index, coin in enumerate(("@42", "HYPE/USDC", "xyz:TSLA", "BTC")):
+        opened = ms(NOW) + (1 if coin == "BTC" else -2 * DAY_MS)
+        for offset, side in enumerate(("B", "A")):
+            timestamp = opened + offset * DAY_MS
+            row = exchange._fill(100 + index * 2 + offset, timestamp, side, str(offset), "0")
+            exchange.fills.append((timestamp, dict(row, coin=coin)))
+
+    metrics = await collect_metrics(exchange, ADDRESS, window_days=180, now=NOW)
+    assert metrics.trades.coins == ("ETH", "xyz:TSLA")
+    assert metrics.trades.fills_count == 92
+    assert metrics.trades.round_trips == 46
+
+
+async def test_tc_5_2_gap_inside_window_halves_confidence_but_earlier_open_does_not() -> None:
+    exchange = FakeExchange()
+    exchange.fills.pop(0)
+    initial = await evaluate(exchange, ADDRESS, Methodology(), now=NOW)
+    assert initial.confidence.history_complete
+    exchange.fills.pop(2)
+    incomplete = await evaluate(exchange, ADDRESS, Methodology(), now=NOW)
+    assert incomplete.confidence.value == initial.confidence.value / 2
+
+
+async def test_replay_does_not_use_later_portfolio_points() -> None:
+    metrics = await collect_metrics(
+        FakeExchange(), ADDRESS, window_days=180, now=NOW - timedelta(days=10)
+    )
+    assert metrics.portfolio.points == 70
+    assert metrics.portfolio.account_value == 44_500
+
+
+async def test_stalled_full_page_marks_history_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hl_trader.ingest.fills.PAGE_SIZE", 2)
+    exchange = FakeExchange()
+    exchange.fills = exchange.fills[:2]
+    exchange.fills[1][1]["time"] = exchange.fills[0][0]
+    metrics = await collect_metrics(exchange, ADDRESS, window_days=180, now=NOW)
+    assert metrics.trades.fills_truncated
+
+
+async def test_tc_2_1_reference_account_and_trades() -> None:
+    exchange = FakeExchange()
+    times = [ms(NOW - timedelta(days=days)) for days in (30, 20, 10, 0)]
+    window = {
+        "accountValueHistory": list(map(list, zip(times, ["10000", "10100", "9999", "10198.98"]))),
+        "pnlHistory": list(map(list, zip(times, ["0", "100", "-1", "198.98"]))),
+    }
+    exchange.portfolio_answer = [["allTime", window], ["perpAllTime", window]]
+    exchange.fills = [
+        (time + 150 * DAY_MS, dict(row, time=time + 150 * DAY_MS))
+        for time, row in exchange.fills[:4]
+    ]
+    metrics = await collect_metrics(exchange, ADDRESS, window_days=180, now=NOW)
+    # Ten-day returns +1%, -1%, +2% have sample variance 7/30000.
+    assert metrics.portfolio == PortfolioMetrics(
+        tenure_days=30,
+        account_value=10198.98,
+        sharpe=2.636737,
+        max_drawdown=0.01,
+        points=4,
+    )
+    assert metrics.trades == TradeMetrics(
+        round_trips=2,
+        win_rate=0.5,
+        profit_factor=2,
+        expectancy_pct=0.01,
+        median_hold_s=172800,
+        fills_count=4,
+        fills_per_day=0.022222,
+        fills_truncated=False,
+        liquidated_share=0,
+        coins=("ETH",),
+    )
