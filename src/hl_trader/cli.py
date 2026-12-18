@@ -35,18 +35,18 @@ def database_url() -> str:
 
 
 def scan_queue(
-    candidates: list[Candidate], top: int, tracked: dict[str, datetime], now: datetime
+    candidates: list[Candidate], candidate_count: int, tracked: dict[str, datetime], now: datetime
 ) -> list[str]:
     # Refresh before the next daily run could miss the seven-day deadline.
     due = now - MAX_AGE + timedelta(days=1)
     return [
         item.address
         for rank, item in enumerate(candidates)
-        if rank < top or (item.address in tracked and tracked[item.address] <= due)
+        if rank < candidate_count or (item.address in tracked and tracked[item.address] <= due)
     ]
 
 
-async def scan(top: int, methodology: Methodology, save: bool) -> SelectionResult:
+async def scan(candidate_count: int, methodology: Methodology, save: bool) -> SelectionResult:
     tracked: dict[str, datetime] = {}
     if save:
         with psycopg.connect(database_url()) as connection:
@@ -58,7 +58,7 @@ async def scan(top: int, methodology: Methodology, save: bool) -> SelectionResul
         now = datetime.now(timezone.utc)
         client = InfoClient(http)
         metrics: dict[str, TraderMetrics] = {}
-        queue = scan_queue(candidates, top, tracked, now)
+        queue = scan_queue(candidates, candidate_count, tracked, now)
         for index, address in enumerate(queue, start=1):
             print(f"загрузка метрик {index}/{len(queue)}", file=sys.stderr, flush=True)
             metrics[address] = await collect_metrics(
@@ -93,7 +93,13 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="hl-trader")
     commands = parser.add_subparsers(dest="command", required=True)
     scanner = commands.add_parser("scan", help="отсев по рейтингу и оценка лучших кандидатов")
-    scanner.add_argument("--top", type=int, default=10, help="сколько кандидатов оценить")
+    scanner.add_argument(
+        "--candidates",
+        "--top",
+        type=int,
+        default=10,
+        help="сколько первых кандидатов после предварительного отсева оценить",
+    )
     scanner.add_argument("--save", action="store_true", help="записать результат в PostgreSQL")
     scorer = commands.add_parser("rescore", help="пересчитать вердикты без запросов к бирже")
     for command in (scanner, scorer):
@@ -105,8 +111,8 @@ def parse_args() -> argparse.Namespace:
     commands.add_parser("poll", help="один опрос позиций отслеживаемых трейдеров")
     commands.add_parser("db-init", help="создать таблицы в DATABASE_URL")
     args = parser.parse_args()
-    if args.command == "scan" and args.top < 1:
-        parser.error("--top должен быть положительным")
+    if args.command == "scan" and args.candidates < 1:
+        parser.error("--candidates должен быть положительным")
     if args.command in ("poll", "db-init"):
         return args
     if not args.version.strip():
@@ -135,7 +141,7 @@ def main() -> None:
             ),
         )
         if args.command == "scan":
-            result = asyncio.run(scan(args.top, methodology, args.save))
+            result = asyncio.run(scan(args.candidates, methodology, args.save))
         else:
             with psycopg.connect(database_url()) as connection:
                 result = rescore(connection, methodology, datetime.now(timezone.utc))

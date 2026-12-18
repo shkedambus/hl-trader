@@ -2,6 +2,7 @@
 
 COMPOSE ?= docker compose
 TOP ?= 10
+CANDIDATES ?= $(TOP)
 ARGS ?=
 
 APP = $(COMPOSE) run --rm -T --no-deps app
@@ -16,8 +17,8 @@ help:
 	  'make db-init              Создать или обновить схему БД' \
 	  'make db-shell             Открыть psql' \
 	  'make pgadmin              Запустить pgAdmin на http://127.0.0.1:5050' \
-	  'make scan TOP=20          Выполнить отбор и сохранить результаты' \
-	  'make scan-preview TOP=20  Выполнить отбор без записи в БД' \
+	  'make scan CANDIDATES=20          Оценить кандидатов и сохранить результаты' \
+	  'make scan-preview CANDIDATES=20  Оценить кандидатов без записи в БД' \
 	  'make rescore              Пересчитать вердикты по сохранённым метрикам' \
 	  'make poll                 Один раз опросить позиции отслеживаемых' \
 	  'make lint                 Запустить Ruff и mypy' \
@@ -46,10 +47,10 @@ pgadmin: db-init
 	$(COMPOSE) up -d --wait pgadmin
 
 scan: db-init
-	$(APP) scan --save --top "$(TOP)" $(ARGS)
+	$(APP) scan --save --candidates "$(CANDIDATES)" $(ARGS)
 
 scan-preview: build-app
-	$(APP) scan --top "$(TOP)" $(ARGS)
+	$(APP) scan --candidates "$(CANDIDATES)" $(ARGS)
 
 rescore: db-init
 	$(APP) rescore $(ARGS)
