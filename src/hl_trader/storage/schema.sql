@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS trader_metrics (
 );
 -- Older snapshots lack the underlying fills needed to recover fees.
 ALTER TABLE trader_metrics ADD COLUMN IF NOT EXISTS fees NUMERIC;
+ALTER TABLE trader_metrics
+    ADD COLUMN IF NOT EXISTS perp_days INTEGER,
+    ADD COLUMN IF NOT EXISTS last_trade_days DOUBLE PRECISION;
 CREATE INDEX IF NOT EXISTS idx_trader_metrics_latest ON trader_metrics (address, computed_at DESC);
 
 -- FR-3...FR-7. A rescore (FR-8) adds rows under a new version and never touches old ones.

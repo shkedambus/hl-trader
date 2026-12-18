@@ -29,6 +29,10 @@ class FillPage:
     truncated: bool
 
 
+def parse_fills(rows: list[object], *, address: str) -> list[Fill]:
+    return _unseen_fills(rows, set(), address=address)
+
+
 async def fetch_fills(
     client: FillsFetcher, address: str, *, start_time_ms: int, max_pages: int
 ) -> FillPage:

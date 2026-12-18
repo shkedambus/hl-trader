@@ -57,15 +57,16 @@ def save_metrics(
         cursor.executemany(
             """
             INSERT INTO trader_metrics (
-                address, computed_at, window_days, tenure_days, account_value, sharpe,
+                address, computed_at, window_days, tenure_days, perp_days, account_value, sharpe,
                 max_drawdown, portfolio_points, round_trips, fees, win_rate, profit_factor,
                 expectancy_pct, median_hold_s, fills_count, fills_per_day, fills_truncated,
-                liquidated_share, coins
+                last_trade_days, liquidated_share, coins
             ) VALUES (
-                %(address)s, %(at)s, %(window_days)s, %(tenure_days)s, %(account_value)s,
+                %(address)s, %(at)s, %(window_days)s, %(tenure_days)s, %(perp_days)s, %(account_value)s,
                 %(sharpe)s, %(max_drawdown)s, %(points)s, %(round_trips)s, %(fees)s, %(win_rate)s,
                 %(profit_factor)s, %(expectancy_pct)s, %(median_hold_s)s, %(fills_count)s,
-                %(fills_per_day)s, %(fills_truncated)s, %(liquidated_share)s, %(coins)s
+                %(fills_per_day)s, %(fills_truncated)s, %(last_trade_days)s,
+                %(liquidated_share)s, %(coins)s
             )
             """,
             [
@@ -101,6 +102,7 @@ def latest_snapshots(connection: Connection) -> list[Snapshot]:
                         sharpe=row["sharpe"],
                         max_drawdown=row["max_drawdown"],
                         points=row["portfolio_points"],
+                        perp_days=row["perp_days"],
                     ),
                     trades=TradeMetrics(
                         round_trips=row["round_trips"],
@@ -114,6 +116,7 @@ def latest_snapshots(connection: Connection) -> list[Snapshot]:
                         fills_truncated=row["fills_truncated"],
                         liquidated_share=row["liquidated_share"],
                         coins=tuple(row["coins"]),
+                        last_trade_days=row["last_trade_days"],
                     ),
                 ),
             )

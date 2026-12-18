@@ -23,10 +23,16 @@ class TradeMetrics:
     fills_truncated: bool
     liquidated_share: float | None
     coins: tuple[str, ...]
+    last_trade_days: float | None = None
 
 
 def build_trade_metrics(
-    all_trips: Sequence[RoundTrip], *, fills_count: int, fills_truncated: bool, window_days: float
+    all_trips: Sequence[RoundTrip],
+    *,
+    fills_count: int,
+    fills_truncated: bool,
+    window_days: float,
+    last_trade_days: float | None = None,
 ) -> TradeMetrics:
     trips = [trip for trip in all_trips if trip.fully_seen]
     profits = [trip.realized_pnl for trip in trips]
@@ -45,6 +51,7 @@ def build_trade_metrics(
         fills_truncated=fills_truncated,
         liquidated_share=_liquidated_share(trips),
         coins=tuple(sorted({trip.coin for trip in trips})),
+        last_trade_days=last_trade_days,
     )
 
 

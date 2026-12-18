@@ -35,6 +35,7 @@ class PortfolioMetrics:
     sharpe: float | None
     max_drawdown: float | None
     points: int
+    perp_days: int | None = None
 
 
 def build_portfolio_metrics(
@@ -52,7 +53,15 @@ def build_portfolio_metrics(
         sharpe=_annualised_sharpe(points),
         max_drawdown=_deepest_fall(window),
         points=len(points),
+        perp_days=_perp_days(points, now),
     )
+
+
+def _perp_days(points: tuple[PortfolioPoint, ...], now: datetime) -> int | None:
+    for index, point in enumerate(points):
+        if point.at < now and point.trading_pnl != 0:
+            return (now - points[max(index - 1, 0)].at).days
+    return None
 
 
 def _interval_returns(points: tuple[PortfolioPoint, ...]) -> list[float]:

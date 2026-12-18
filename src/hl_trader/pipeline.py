@@ -5,12 +5,13 @@ from typing import Protocol
 
 from hl_trader.domain.methodology import Methodology
 from hl_trader.domain.metrics import TraderMetrics
+from hl_trader.domain.numbers import SECONDS_PER_DAY
 from hl_trader.domain.portfolio import build_portfolio_metrics
-from hl_trader.domain.round_trips import replay_fills
+from hl_trader.domain.round_trips import Fill, replay_fills
 from hl_trader.domain.trade_metrics import build_trade_metrics
 from hl_trader.domain.verdict import Verdict, judge
 from hl_trader.hl.parsing import to_epoch_ms
-from hl_trader.ingest.fills import FillsFetcher, fetch_fills
+from hl_trader.ingest.fills import FillsFetcher, fetch_fills, parse_fills
 from hl_trader.ingest.portfolio import parse_account_history
 
 DEFAULT_MAX_FILL_PAGES = 5
@@ -18,6 +19,8 @@ DEFAULT_MAX_FILL_PAGES = 5
 
 class EvaluationClient(FillsFetcher, Protocol):
     async def portfolio(self, address: str) -> object: ...
+
+    async def user_fills(self, address: str) -> list[object]: ...
 
 
 async def collect_metrics(
@@ -36,6 +39,10 @@ async def collect_metrics(
         max_pages=max_fill_pages,
     )
     fills = [fill for fill in page.fills if fill.at <= now and not fill.is_spot]
+    last_fill_at = _last_perp_fill_at(fills, now)
+    if page.truncated or last_fill_at is None:
+        recent_fills = parse_fills(await client.user_fills(address), address=address)
+        last_fill_at = _last_perp_fill_at(recent_fills, now)
     trips, has_gaps = replay_fills(fills)
     return TraderMetrics(
         portfolio=build_portfolio_metrics(history, now=now, window_days=window_days),
@@ -44,8 +51,15 @@ async def collect_metrics(
             fills_count=len(fills),
             fills_truncated=page.truncated or has_gaps,
             window_days=window_days,
+            last_trade_days=(now - last_fill_at).total_seconds() / SECONDS_PER_DAY
+            if last_fill_at is not None
+            else None,
         ),
     )
+
+
+def _last_perp_fill_at(fills: list[Fill], now: datetime) -> datetime | None:
+    return max((fill.at for fill in fills if fill.at < now and not fill.is_spot), default=None)
 
 
 async def evaluate(

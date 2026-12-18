@@ -32,7 +32,11 @@ async def test_tc_1_2_only_candidates_receive_paid_requests(
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     result = await scan(10, Methodology(), save=False)
-    assert requests == [("portfolio", candidate), ("userFillsByTime", candidate)]
+    assert requests == [
+        ("portfolio", candidate),
+        ("userFillsByTime", candidate),
+        ("userFills", candidate),
+    ]
     assert [item.address for item in result.verdicts] == [candidate]
 
 

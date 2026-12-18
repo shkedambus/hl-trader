@@ -20,6 +20,8 @@ def ms(dt: datetime) -> int:
 class FakeExchange:
     """Two years of steady growth and 45 profitable two-day trades."""
 
+    page_size: int = 2000
+
     def __init__(self) -> None:
         start = NOW - timedelta(days=700)
         times = [ms(start + timedelta(days=10 * i)) for i in range(71)]
@@ -61,7 +63,12 @@ class FakeExchange:
         return self.portfolio_answer
 
     async def user_fills_by_time(self, address: str, *, start_time_ms: int) -> list[object]:
-        return [fill for time, fill in self.fills if time >= start_time_ms]
+        eligible: list[object] = [fill for time, fill in self.fills if time >= start_time_ms]
+        return eligible[: self.page_size]
+
+    async def user_fills(self, address: str) -> list[object]:
+        latest = sorted(self.fills, key=lambda item: item[0], reverse=True)[: self.page_size]
+        return [fill for _, fill in latest]
 
 
 async def test_evaluates_a_candidate_end_to_end():
@@ -137,6 +144,7 @@ async def test_tc_2_1_reference_account_and_trades() -> None:
         sharpe=2.636737,
         max_drawdown=0.01,
         points=4,
+        perp_days=30,
     )
     assert metrics.trades == TradeMetrics(
         round_trips=2,
@@ -150,6 +158,7 @@ async def test_tc_2_1_reference_account_and_trades() -> None:
         fills_truncated=False,
         liquidated_share=0,
         coins=("ETH",),
+        last_trade_days=15.0,
     )
 
 
@@ -160,3 +169,63 @@ async def test_fees_include_rebates_and_only_fully_seen_round_trips() -> None:
     metrics = await collect_metrics(exchange, ADDRESS, window_days=180, now=NOW)
     assert metrics.trades.round_trips == 1
     assert metrics.trades.fees == 0.375
+
+
+@pytest.mark.parametrize(
+    ("trading_pnl", "expected"),
+    [
+        (["0", "0", "-10", "20"], 10),
+        (["-10", "0", "0", "0"], 20),
+        (["0", "0", "0", "10"], None),
+    ],
+)
+async def test_perp_days_uses_a_lifetime_point_before_nonzero_perp_pnl(
+    trading_pnl: list[str], expected: int | None
+) -> None:
+    exchange = FakeExchange()
+    times = [ms(NOW - timedelta(hours=hours)) for hours in (492, 252, 24, 0)]
+    history = [[time, "1000"] for time in times]
+    futures_pnl = list(map(list, zip(times, trading_pnl)))
+    exchange.portfolio_answer = [
+        ["allTime", {"accountValueHistory": history, "pnlHistory": history}],
+        ["perpAllTime", {"accountValueHistory": history, "pnlHistory": futures_pnl}],
+    ]
+
+    metrics = await collect_metrics(exchange, ADDRESS, window_days=5, now=NOW)
+
+    assert metrics.portfolio.perp_days == expected
+
+
+async def test_last_trade_days_can_use_a_perp_fill_older_than_the_trade_window() -> None:
+    exchange = FakeExchange()
+    older = ms(NOW - timedelta(days=200, hours=12))
+    yesterday = ms(NOW - timedelta(days=1))
+    exchange.fills = [
+        (older, exchange._fill(200, older, "B", "0", "0")),
+        (ms(NOW), exchange._fill(201, ms(NOW), "B", "1", "0")),
+        (yesterday, dict(exchange._fill(202, yesterday, "B", "0", "0"), coin="@42")),
+    ]
+
+    metrics = await collect_metrics(exchange, ADDRESS, window_days=180, now=NOW)
+
+    assert metrics.trades.last_trade_days == 200.5
+
+
+@pytest.mark.parametrize(("spot_fills_at_end", "expected"), [(False, 36.0), (True, None)])
+async def test_last_trade_days_uses_recent_fills_when_forward_pagination_stops(
+    monkeypatch: pytest.MonkeyPatch, spot_fills_at_end: bool, expected: float | None
+) -> None:
+    monkeypatch.setattr("hl_trader.ingest.fills.PAGE_SIZE", 2)
+    exchange = FakeExchange()
+    exchange.page_size = 2
+    if spot_fills_at_end:
+        for days in (2, 1):
+            timestamp = ms(NOW - timedelta(days=days))
+            exchange.fills.append(
+                (timestamp, dict(exchange._fill(200 + days, timestamp, "B", "0", "0"), coin="@42"))
+            )
+
+    metrics = await collect_metrics(exchange, ADDRESS, window_days=180, now=NOW, max_fill_pages=1)
+
+    assert metrics.trades.fills_truncated
+    assert metrics.trades.last_trade_days == expected

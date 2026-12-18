@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from importlib.resources import files
 
 import httpx
 import pytest
@@ -20,7 +21,7 @@ STRICT = Methodology(version="2", selection=Selection(min_score=0.99, tracked_li
 def test_tc_8_1_rescore_without_http_keeps_both_versions(
     connection: Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    metrics = with_portfolio(strong_trader(), sharpe=None)
+    metrics = with_portfolio(strong_trader(last_trade_days=0.5), sharpe=None, perp_days=365)
     first = save_scan(connection, [candidate("a"), candidate("b")], {"a": metrics}, BASE, NOW)
     assert first.tracked == {"a"}
     assert latest_snapshots(connection)[0].metrics == metrics
@@ -103,3 +104,21 @@ def test_fees_survive_storage_without_changing_the_verdict(connection: Connectio
     current = save_scan(connection, candidates, {"a": strong_trader(fees=-0.125)}, BASE, NOW + DAY)
     assert latest_snapshots(connection)[0].metrics.trades.fees == -0.125
     assert current == previous
+
+
+def test_existing_snapshot_keeps_unknown_activity_after_schema_update(
+    connection: Connection,
+) -> None:
+    save_scan(connection, [candidate("a")], {"a": strong_trader()}, BASE, NOW)
+    connection.execute(
+        """ALTER TABLE trader_metrics
+           DROP COLUMN IF EXISTS perp_days, DROP COLUMN IF EXISTS last_trade_days"""
+    )
+    schema = files("hl_trader.storage").joinpath("schema.sql").read_text()
+    connection.execute(schema)
+    connection.execute(schema)
+
+    snapshot = latest_snapshots(connection)[0]
+    assert snapshot.metrics.portfolio.perp_days is None
+    assert snapshot.metrics.trades.last_trade_days is None
+    assert rescore(connection, BASE, NOW + DAY).tracked == {"a"}

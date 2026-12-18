@@ -67,13 +67,16 @@ class InfoClient:
     async def portfolio(self, address: str) -> object:
         return await self._post({"type": "portfolio", "user": address}, WEIGHT_PORTFOLIO)
 
+    async def user_fills(self, address: str) -> list[object]:
+        return await self._post_fills({"type": "userFills", "user": address})
+
     async def user_fills_by_time(self, address: str, *, start_time_ms: int) -> list[object]:
-        body = {
-            "type": "userFillsByTime",
-            "user": address,
-            "startTime": start_time_ms,
-            "aggregateByTime": True,
-        }
+        return await self._post_fills(
+            {"type": "userFillsByTime", "user": address, "startTime": start_time_ms}
+        )
+
+    async def _post_fills(self, body: dict[str, object]) -> list[object]:
+        body = {**body, "aggregateByTime": True}
         answer = as_json_array(await self._post(body, WEIGHT_FILLS_BASE)) or []
         extra = len(answer) // FILLS_PER_EXTRA_WEIGHT
         if extra:
