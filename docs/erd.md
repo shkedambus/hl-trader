@@ -37,17 +37,20 @@ erDiagram
         timestamptz computed_at UK
         float window_days
         float tenure_days
+        int perp_days "оценка стажа торговли бессрочными контрактами"
         numeric account_value
         float sharpe "NULL = нет данных"
         float max_drawdown
         int portfolio_points
         int round_trips
+        numeric fees "сумма комиссий по полным сделкам, NULL для старых срезов"
         float win_rate
         float profit_factor
         float expectancy_pct
         float median_hold_s
         int fills_count
         float fills_per_day
+        float last_trade_days "дни с последнего исполнения по бессрочным контрактам"
         bool fills_truncated
         float liquidated_share
         text_array coins
