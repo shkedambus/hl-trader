@@ -7,6 +7,7 @@ erDiagram
     methodology_versions ||--o{ verdicts : "версия методики"
     trader_metrics ||--o{ verdicts : "по метрикам"
     candidates ||..o{ trader_metrics : "address"
+    position_polls ||..o{ positions : "последний опрос"
     verdicts ||..o{ positions : "отслеживаемые"
     verdicts ||..o{ events : "address"
     events ||--o{ deliveries : "доставлено"
@@ -36,17 +37,20 @@ erDiagram
         timestamptz computed_at UK
         float window_days
         float tenure_days
+        int perp_days "оценка стажа торговли бессрочными контрактами"
         numeric account_value
         float sharpe "NULL = нет данных"
         float max_drawdown
         int portfolio_points
         int round_trips
+        numeric fees "сумма комиссий по полным сделкам, NULL для старых срезов"
         float win_rate
         float profit_factor
         float expectancy_pct
         float median_hold_s
         int fills_count
         float fills_per_day
+        float last_trade_days "дни с последнего исполнения по бессрочным контрактам"
         bool fills_truncated
         float liquidated_share
         text_array coins
@@ -65,6 +69,11 @@ erDiagram
         text style
         jsonb contributions "вклад метрик в оценку"
         jsonb checks "фильтры и пороги: факт, порог"
+    }
+
+    position_polls {
+        text address PK
+        timestamptz observed_at
     }
 
     positions {
@@ -107,3 +116,7 @@ erDiagram
 Для отслеживания (FR-9, FR-10) в `positions` хранится последнее состояние трейдеров с `is_tracked`. Каждое изменение позиции пишется в `events`, туда же попадает пересмотр вывода (`kind = review`).
 
 Для доставки (FR-14...FR-16) `subscriptions` связывает чат с трейдером, а первичный ключ `deliveries` не дает отправить одно событие в один чат дважды.
+
+Один расчёт объединяет вердикты с общим `judged_at`. Текущий список отслеживания берётся из последнего расчёта. У каждого адреса сохраняется время исходных метрик `computed_at`, которое пересчёт не обновляет. Суммы и проверки записываются вместе с параметрами версии в одной транзакции.
+
+`position_polls` отличает первый опрос от уже наблюдавшегося пустого счёта. При выходе адреса из отслеживания исходное состояние удаляется, события сохраняются. Для закрытия в событии остаются направление, плечо и стоимость последней наблюдавшейся позиции. Для остальных изменений используются данные нового состояния.

@@ -1,9 +1,12 @@
+from dataclasses import replace
+
 import pytest
 
 from hl_trader.domain.checks import Criterion
 from hl_trader.domain.methodology import Methodology
 from hl_trader.domain.metrics import ScoredMetric
 from hl_trader.domain.numbers import SECONDS_PER_DAY, SECONDS_PER_HOUR
+from hl_trader.domain.review import Decision, review_reasons
 from hl_trader.domain.scoring import compute_confidence, compute_score
 from hl_trader.domain.style import Style, classify_style
 from hl_trader.domain.verdict import Verdict, judge, pick_tracked
@@ -147,3 +150,12 @@ def test_check_wording_shows_large_numbers_without_exponent() -> None:
     assert describe_check(verdict.failed_checks[0]) == (
         "стоимость счета, $: 5 000 при пороге >= 10 000"
     )
+
+
+def test_tc_10_1_review_threshold_is_inclusive() -> None:
+    verdict = judge("a", strong_trader(), METHODOLOGY)
+    previous = Decision.from_verdict(verdict)
+    assert not review_reasons(replace(previous, score=previous.score - 0.05), verdict)
+    assert review_reasons(replace(previous, confidence=previous.confidence - 0.1), verdict) == [
+        "confidence_change"
+    ]

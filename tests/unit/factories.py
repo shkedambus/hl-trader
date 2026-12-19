@@ -16,6 +16,7 @@ def strong_trader(**trade_changes: Any) -> TraderMetrics:
     )
     trades = TradeMetrics(
         round_trips=45,
+        fees=12.5,
         win_rate=0.6,
         profit_factor=2.0,
         expectancy_pct=0.03,

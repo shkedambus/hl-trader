@@ -40,6 +40,10 @@ class Fill:
     was_liquidated: bool
 
     @property
+    def is_spot(self) -> bool:
+        return self.coin.startswith("@") or "/" in self.coin
+
+    @property
     def signed_size(self) -> Decimal:
         return self.size if self.side == BUY else -self.size
 
@@ -71,11 +75,19 @@ class RoundTrip:
 
 def reconstruct_round_trips(fills: Iterable[Fill]) -> list[RoundTrip]:
     """Positions still open when the fills run out are dropped: nothing about them is settled."""
+    return replay_fills(fills)[0]
+
+
+def replay_fills(fills: Iterable[Fill]) -> tuple[list[RoundTrip], bool]:
+    """The first position can predate the window. Later discontinuities imply missing fills."""
     trips: list[RoundTrip] = []
+    has_gaps = False
     for coin_fills in _group_by_coin(fills).values():
-        trips.extend(_reconstruct_one_coin(coin_fills))
+        coin_trips, gap = _reconstruct_one_coin(coin_fills)
+        trips.extend(coin_trips)
+        has_gaps |= gap
     trips.sort(key=lambda trip: trip.closed_at)
-    return trips
+    return trips, has_gaps
 
 
 def _group_by_coin(fills: Iterable[Fill]) -> dict[str, list[Fill]]:
@@ -122,7 +134,8 @@ class _OpenTrip:
         )
 
 
-def _reconstruct_one_coin(fills: list[Fill]) -> list[RoundTrip]:
+def _reconstruct_one_coin(fills: list[Fill]) -> tuple[list[RoundTrip], bool]:
+    has_gaps = False
     trips: list[RoundTrip] = []
     open_trip: _OpenTrip | None = None
     expected_position: Decimal | None = None
@@ -130,7 +143,9 @@ def _reconstruct_one_coin(fills: list[Fill]) -> list[RoundTrip]:
     for fill in fills:
         before = fill.start_position
         after = before + fill.signed_size
-        if open_trip is not None and expected_position != before:
+        gap = expected_position is not None and expected_position != before
+        has_gaps |= gap
+        if open_trip is not None and gap:
             # Fills are missing. If the gap passed through zero the trip ended inside it,
             # and letting it run on would hand the next position the wrong direction.
             open_trip.fully_seen = False
@@ -155,7 +170,7 @@ def _reconstruct_one_coin(fills: list[Fill]) -> list[RoundTrip]:
             trips.append(open_trip.close(fill.at))
             open_trip = _OpenTrip(coin=fill.coin, direction=_direction(after), opened_at=fill.at)
             open_trip.apply_size_only(fill, added_size=abs(after))
-    return trips
+    return trips, has_gaps
 
 
 def _direction(position: Decimal) -> Direction:

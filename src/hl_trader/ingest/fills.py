@@ -29,6 +29,10 @@ class FillPage:
     truncated: bool
 
 
+def parse_fills(rows: list[object], *, address: str) -> list[Fill]:
+    return _unseen_fills(rows, set(), address=address)
+
+
 async def fetch_fills(
     client: FillsFetcher, address: str, *, start_time_ms: int, max_pages: int
 ) -> FillPage:
@@ -40,8 +44,10 @@ async def fetch_fills(
         rows = await client.user_fills_by_time(address, start_time_ms=cursor)
         fresh = _unseen_fills(rows, seen_trade_ids, address=address)
         fills.extend(fresh)
-        if len(rows) < PAGE_SIZE or not fresh:
+        if len(rows) < PAGE_SIZE:
             return FillPage(fills=fills, truncated=False)
+        if not fresh:
+            return FillPage(fills=fills, truncated=True)
         cursor = max(to_epoch_ms(fill.at) for fill in fresh)
     return FillPage(fills=fills, truncated=True)
 

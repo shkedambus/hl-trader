@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS trader_metrics (
     coins            TEXT[] NOT NULL,
     UNIQUE (address, computed_at)
 );
+-- Older snapshots lack the underlying fills needed to recover fees.
+ALTER TABLE trader_metrics ADD COLUMN IF NOT EXISTS fees NUMERIC;
+ALTER TABLE trader_metrics
+    ADD COLUMN IF NOT EXISTS perp_days INTEGER,
+    ADD COLUMN IF NOT EXISTS last_trade_days DOUBLE PRECISION;
 CREATE INDEX IF NOT EXISTS idx_trader_metrics_latest ON trader_metrics (address, computed_at DESC);
 
 -- FR-3...FR-7. A rescore (FR-8) adds rows under a new version and never touches old ones.
@@ -59,6 +64,22 @@ CREATE TABLE IF NOT EXISTS verdicts (
 );
 CREATE INDEX IF NOT EXISTS idx_verdicts_latest ON verdicts (address, judged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_verdicts_ranking ON verdicts (judged_at, score DESC) WHERE selected;
+
+CREATE TABLE IF NOT EXISTS cohorts (
+    id         BIGSERIAL PRIMARY KEY,
+    started_at TIMESTAMPTZ NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS cohort_members (
+    cohort_id      BIGINT NOT NULL REFERENCES cohorts (id),
+    verdict_id     BIGINT NOT NULL REFERENCES verdicts (id),
+    portfolio_at   TIMESTAMPTZ,
+    account_value  NUMERIC,
+    cumulative_pnl NUMERIC,
+    trading_pnl    NUMERIC,
+    PRIMARY KEY (cohort_id, verdict_id),
+    CHECK (num_nonnulls(portfolio_at, account_value, cumulative_pnl, trading_pnl) IN (0, 4))
+);
 
 -- Last observed positions of tracked traders: the baseline the next poll compares to (FR-9).
 CREATE TABLE IF NOT EXISTS positions (
@@ -96,4 +117,10 @@ CREATE TABLE IF NOT EXISTS deliveries (
     chat_id      BIGINT NOT NULL,
     delivered_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (event_id, chat_id)
+);
+
+-- An empty account is a valid baseline, distinct from an account never polled.
+CREATE TABLE IF NOT EXISTS position_polls (
+    address     TEXT PRIMARY KEY,
+    observed_at TIMESTAMPTZ NOT NULL
 );

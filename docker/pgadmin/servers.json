@@ -1,0 +1,15 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "hl-trader",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "hl_trader",
+      "Username": "hl_trader",
+      "ConnectionParameters": {
+        "sslmode": "prefer"
+      }
+    }
+  }
+}

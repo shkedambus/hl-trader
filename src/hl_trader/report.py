@@ -34,7 +34,7 @@ def format_verdict_row(verdict: Verdict) -> str:
     reasons = rejection_reasons(verdict)
     return (
         f"{verdict.address}  {status}  оценка {verdict.score.value:.2f}"
-        f"  уверенность {verdict.confidence.value:.2f}  {verdict.style:<12}"
+        f"  уверенность {verdict.confidence.value:.4f}  {verdict.style:<12}"
         f" {reasons[0] if reasons else ''}"
     )
 
