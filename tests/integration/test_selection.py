@@ -5,8 +5,10 @@ from importlib.resources import files
 import httpx
 import pytest
 from psycopg import Connection
+from psycopg.errors import CheckViolation
 
 from hl_trader.domain.methodology import Methodology, Selection
+from hl_trader.domain.portfolio import PortfolioPoint
 from hl_trader.storage.metrics import latest_snapshots
 from hl_trader.storage.selection import rescore, save_scan, tracked_metric_times
 from tests.candidates import candidate
@@ -16,6 +18,55 @@ NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 BASE = Methodology(selection=Selection(tracked_limit=1))
 STRICT = Methodology(version="2", selection=Selection(min_score=0.99, tracked_limit=1))
+
+
+def test_cohort_keeps_both_groups_from_fresh_metrics(connection: Connection) -> None:
+    save_scan(connection, [candidate("old")], {"old": strong_trader()}, BASE, NOW)
+    at = NOW + DAY
+    result = save_scan(
+        connection,
+        [candidate(address) for address in ("passed", "rejected", "old")],
+        {"passed": strong_trader(), "rejected": strong_trader(liquidated_share=0.1)},
+        BASE,
+        at,
+        portfolio_points={"passed": PortfolioPoint(NOW, 250_000, 30_000, 25_000), "rejected": None},
+    )
+
+    rescore(connection, STRICT, at + DAY)
+    assert connection.execute("SELECT id, started_at FROM cohorts").fetchall() == [
+        (result.cohort_id, at)
+    ]
+    assert connection.execute(
+        """SELECT v.address, v.selected, v.judged_at, m.computed_at,
+                  cm.portfolio_at, cm.account_value, cm.cumulative_pnl, cm.trading_pnl
+           FROM cohort_members cm JOIN verdicts v ON v.id = cm.verdict_id
+           JOIN trader_metrics m ON m.id = v.metrics_id
+           WHERE cm.cohort_id = %s ORDER BY v.address""",
+        (result.cohort_id,),
+    ).fetchall() == [
+        ("passed", True, at, at, NOW, 250_000, 30_000, 25_000),
+        ("rejected", False, at, at, None, None, None, None),
+    ]
+
+
+def test_cohort_write_failure_rolls_back_scan(connection: Connection) -> None:
+    connection.execute(
+        "ALTER TABLE cohort_members ADD CONSTRAINT reject_fixture CHECK (account_value <> 250000)"
+    )
+    with pytest.raises(CheckViolation):
+        save_scan(
+            connection,
+            [candidate("a")],
+            {"a": strong_trader()},
+            BASE,
+            NOW,
+            portfolio_points={"a": PortfolioPoint(NOW, 250_000, 30_000, 25_000)},
+        )
+
+    assert connection.execute("SELECT count(*) FROM candidates").fetchone() == (0,)
+    assert connection.execute("SELECT count(*) FROM trader_metrics").fetchone() == (0,)
+    assert connection.execute("SELECT count(*) FROM verdicts").fetchone() == (0,)
+    assert connection.execute("SELECT count(*) FROM cohorts").fetchone() == (0,)
 
 
 def test_tc_8_1_rescore_without_http_keeps_both_versions(

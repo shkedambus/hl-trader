@@ -2,8 +2,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from hl_trader import pipeline
 from hl_trader.domain.methodology import Methodology
-from hl_trader.domain.portfolio import PortfolioMetrics
+from hl_trader.domain.portfolio import PortfolioMetrics, PortfolioPoint
 from hl_trader.domain.style import Style
 from hl_trader.domain.trade_metrics import TradeMetrics
 from hl_trader.pipeline import collect_metrics, evaluate
@@ -113,6 +114,16 @@ async def test_replay_does_not_use_later_portfolio_points() -> None:
     )
     assert metrics.portfolio.points == 70
     assert metrics.portfolio.account_value == 44_500
+
+
+async def test_collected_snapshot_keeps_latest_portfolio_point_at_cutoff() -> None:
+    cutoff = NOW - timedelta(days=9)
+    snapshot = await pipeline.collect_snapshot(FakeExchange(), ADDRESS, window_days=180, now=cutoff)
+
+    assert snapshot.portfolio_point == PortfolioPoint(
+        NOW - timedelta(days=10), 44_500, 34_500, 34_500
+    )
+    assert snapshot.metrics.portfolio.account_value == 44_500
 
 
 async def test_stalled_full_page_marks_history_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:

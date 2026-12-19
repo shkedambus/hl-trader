@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
 from hl_trader.domain.methodology import Methodology
 from hl_trader.domain.metrics import TraderMetrics
 from hl_trader.domain.numbers import SECONDS_PER_DAY
-from hl_trader.domain.portfolio import build_portfolio_metrics
+from hl_trader.domain.portfolio import PortfolioPoint, build_portfolio_metrics
 from hl_trader.domain.round_trips import Fill, replay_fills
 from hl_trader.domain.trade_metrics import build_trade_metrics
 from hl_trader.domain.verdict import Verdict, judge
@@ -15,6 +16,12 @@ from hl_trader.ingest.fills import FillsFetcher, fetch_fills, parse_fills
 from hl_trader.ingest.portfolio import parse_account_history
 
 DEFAULT_MAX_FILL_PAGES = 5
+
+
+@dataclass(frozen=True)
+class CollectedSnapshot:
+    metrics: TraderMetrics
+    portfolio_point: PortfolioPoint | None
 
 
 class EvaluationClient(FillsFetcher, Protocol):
@@ -31,7 +38,22 @@ async def collect_metrics(
     now: datetime,
     max_fill_pages: int = DEFAULT_MAX_FILL_PAGES,
 ) -> TraderMetrics:
+    snapshot = await collect_snapshot(
+        client, address, window_days=window_days, now=now, max_fill_pages=max_fill_pages
+    )
+    return snapshot.metrics
+
+
+async def collect_snapshot(
+    client: EvaluationClient,
+    address: str,
+    *,
+    window_days: float,
+    now: datetime,
+    max_fill_pages: int = DEFAULT_MAX_FILL_PAGES,
+) -> CollectedSnapshot:
     history = parse_account_history(await client.portfolio(address))
+    portfolio_point = next((point for point in reversed(history) if point.at <= now), None)
     page = await fetch_fills(
         client,
         address,
@@ -44,7 +66,7 @@ async def collect_metrics(
         recent_fills = parse_fills(await client.user_fills(address), address=address)
         last_fill_at = _last_perp_fill_at(recent_fills, now)
     trips, has_gaps = replay_fills(fills)
-    return TraderMetrics(
+    metrics = TraderMetrics(
         portfolio=build_portfolio_metrics(history, now=now, window_days=window_days),
         trades=build_trade_metrics(
             trips,
@@ -56,6 +78,7 @@ async def collect_metrics(
             else None,
         ),
     )
+    return CollectedSnapshot(metrics, portfolio_point)
 
 
 def _last_perp_fill_at(fills: list[Fill], now: datetime) -> datetime | None:

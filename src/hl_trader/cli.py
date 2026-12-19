@@ -12,12 +12,13 @@ import psycopg
 
 from hl_trader.domain.methodology import Methodology
 from hl_trader.domain.metrics import TraderMetrics
+from hl_trader.domain.portfolio import PortfolioPoint
 from hl_trader.domain.prefilter import Candidate, select_candidates
 from hl_trader.domain.verdict import judge, pick_tracked
 from hl_trader.hl.info_client import InfoClient, RateLimitExhausted
 from hl_trader.hl.leaderboard import LeaderboardClient
 from hl_trader.ingest.leaderboard import parse_entries
-from hl_trader.pipeline import collect_metrics
+from hl_trader.pipeline import collect_snapshot
 from hl_trader.report import format_verdict_row
 from hl_trader.storage.db import apply_schema
 from hl_trader.storage.metrics import MAX_AGE
@@ -46,7 +47,9 @@ def scan_queue(
     ]
 
 
-async def scan(candidate_count: int, methodology: Methodology, save: bool) -> SelectionResult:
+async def scan(
+    candidate_count: int, methodology: Methodology, save: bool, *, cohort: bool = False
+) -> SelectionResult:
     tracked: dict[str, datetime] = {}
     if save:
         with psycopg.connect(database_url()) as connection:
@@ -58,15 +61,21 @@ async def scan(candidate_count: int, methodology: Methodology, save: bool) -> Se
         now = datetime.now(timezone.utc)
         client = InfoClient(http)
         metrics: dict[str, TraderMetrics] = {}
+        portfolio_points: dict[str, PortfolioPoint | None] | None = {} if cohort else None
         queue = scan_queue(candidates, candidate_count, tracked, now)
         for index, address in enumerate(queue, start=1):
             print(f"загрузка метрик {index}/{len(queue)}", file=sys.stderr, flush=True)
-            metrics[address] = await collect_metrics(
+            snapshot = await collect_snapshot(
                 client, address, window_days=methodology.selection.window_days, now=now
             )
+            metrics[address] = snapshot.metrics
+            if portfolio_points is not None:
+                portfolio_points[address] = snapshot.portfolio_point
     if save:
         with psycopg.connect(database_url()) as connection:
-            return save_scan(connection, candidates, metrics, methodology, now)
+            return save_scan(
+                connection, candidates, metrics, methodology, now, portfolio_points=portfolio_points
+            )
     verdicts = [judge(address, item, methodology) for address, item in metrics.items()]
     selected = pick_tracked(verdicts, methodology.selection.tracked_limit)
     return SelectionResult(verdicts, {item.address for item in selected}, 0)
@@ -80,6 +89,8 @@ def print_result(result: SelectionResult) -> None:
         f"отобрано: {count} из {len(result.verdicts)}, в отслеживании: {len(result.tracked)}, "
         f"пересмотров: {result.reviews}"
     )
+    if result.cohort_id is not None:
+        print(f"сохранена когорта №{result.cohort_id}")
 
 
 async def poll_once() -> None:
@@ -101,6 +112,7 @@ def parse_args() -> argparse.Namespace:
         help="сколько первых кандидатов после предварительного отсева оценить",
     )
     scanner.add_argument("--save", action="store_true", help="записать результат в PostgreSQL")
+    scanner.add_argument("--cohort", action="store_true", help="зафиксировать когорту при --save")
     scorer = commands.add_parser("rescore", help="пересчитать вердикты без запросов к бирже")
     for command in (scanner, scorer):
         command.add_argument("--version", default=Methodology.version)
@@ -111,8 +123,11 @@ def parse_args() -> argparse.Namespace:
     commands.add_parser("poll", help="один опрос позиций отслеживаемых трейдеров")
     commands.add_parser("db-init", help="создать таблицы в DATABASE_URL")
     args = parser.parse_args()
-    if args.command == "scan" and args.candidates < 1:
-        parser.error("--candidates должен быть положительным")
+    if args.command == "scan":
+        if args.candidates < 1:
+            parser.error("--candidates должен быть положительным")
+        if args.cohort and not args.save:
+            parser.error("--cohort требует --save")
     if args.command in ("poll", "db-init"):
         return args
     if not args.version.strip():
@@ -141,7 +156,7 @@ def main() -> None:
             ),
         )
         if args.command == "scan":
-            result = asyncio.run(scan(args.candidates, methodology, args.save))
+            result = asyncio.run(scan(args.candidates, methodology, args.save, cohort=args.cohort))
         else:
             with psycopg.connect(database_url()) as connection:
                 result = rescore(connection, methodology, datetime.now(timezone.utc))

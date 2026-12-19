@@ -4,9 +4,19 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from hl_trader.cli import scan, scan_queue
+from hl_trader.cli import parse_args, scan, scan_queue
 from hl_trader.domain.methodology import Methodology
 from tests.candidates import candidate
+
+
+def test_cohort_flag_requires_saved_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.argv", ["hl-trader", "scan", "--cohort"])
+    with pytest.raises(SystemExit) as unsaved:
+        parse_args()
+    assert unsaved.value.code == 2
+
+    monkeypatch.setattr("sys.argv", ["hl-trader", "scan", "--save", "--cohort"])
+    assert parse_args().cohort
 
 
 async def test_tc_1_2_only_candidates_receive_paid_requests(

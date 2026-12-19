@@ -65,6 +65,22 @@ CREATE TABLE IF NOT EXISTS verdicts (
 CREATE INDEX IF NOT EXISTS idx_verdicts_latest ON verdicts (address, judged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_verdicts_ranking ON verdicts (judged_at, score DESC) WHERE selected;
 
+CREATE TABLE IF NOT EXISTS cohorts (
+    id         BIGSERIAL PRIMARY KEY,
+    started_at TIMESTAMPTZ NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS cohort_members (
+    cohort_id      BIGINT NOT NULL REFERENCES cohorts (id),
+    verdict_id     BIGINT NOT NULL REFERENCES verdicts (id),
+    portfolio_at   TIMESTAMPTZ,
+    account_value  NUMERIC,
+    cumulative_pnl NUMERIC,
+    trading_pnl    NUMERIC,
+    PRIMARY KEY (cohort_id, verdict_id),
+    CHECK (num_nonnulls(portfolio_at, account_value, cumulative_pnl, trading_pnl) IN (0, 4))
+);
+
 -- Last observed positions of tracked traders: the baseline the next poll compares to (FR-9).
 CREATE TABLE IF NOT EXISTS positions (
     address     TEXT NOT NULL,

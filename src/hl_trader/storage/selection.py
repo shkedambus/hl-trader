@@ -1,5 +1,5 @@
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 
 from psycopg import Connection
@@ -7,9 +7,11 @@ from psycopg.types.json import Jsonb
 
 from hl_trader.domain.methodology import Methodology
 from hl_trader.domain.metrics import TraderMetrics
+from hl_trader.domain.portfolio import PortfolioPoint
 from hl_trader.domain.prefilter import Candidate
 from hl_trader.domain.review import Decision, review_reasons
 from hl_trader.domain.verdict import Verdict, judge, pick_tracked
+from hl_trader.storage.cohorts import save_cohort
 from hl_trader.storage.metrics import MAX_AGE, latest_snapshots, save_candidates, save_metrics
 
 
@@ -18,6 +20,7 @@ class SelectionResult:
     verdicts: list[Verdict]
     tracked: set[str]
     reviews: int
+    cohort_id: int | None = None
 
 
 def save_scan(
@@ -26,15 +29,22 @@ def save_scan(
     metrics: Mapping[str, TraderMetrics],
     methodology: Methodology,
     at: datetime,
+    *,
+    portfolio_points: Mapping[str, PortfolioPoint | None] | None = None,
 ) -> SelectionResult:
     if not candidates or not metrics:
         raise ValueError("пустой срез, отбор не изменён")
     if not metrics.keys() <= {item.address for item in candidates}:
         raise ValueError("метрики получены для адреса вне списка кандидатов")
+    if portfolio_points is not None and portfolio_points.keys() != metrics.keys():
+        raise ValueError("состав когорты должен совпадать с адресами свежих метрик")
     with connection.transaction():
         save_candidates(connection, candidates, at)
         save_metrics(connection, metrics, at, methodology.selection.window_days)
-        return rescore(connection, methodology, at)
+        result = rescore(connection, methodology, at)
+        if portfolio_points is None:
+            return result
+        return replace(result, cohort_id=save_cohort(connection, at, portfolio_points))
 
 
 def _register_version(connection: Connection, methodology: Methodology, at: datetime) -> None:
